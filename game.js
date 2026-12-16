@@ -186,7 +186,7 @@ function random(seed){
 const recordShops=bays().map((b,id)=>({...b,id})).filter(b=>/唱片|卡帶/.test(b.type))
 const soundStores=chapter.sources.concat(recordShops.map(b=>[
  b.front-b.face*.86,B1.y+1.35,b.z,'B1 '+(b.front<0?'西':'東')+'走道 '+b.type+' '+(b.id+1)]))
-const defaults={quality:2,scale:1,dynamic:false,sense:1,fov:90,invert:false,bob:true,density:100,b1Peak:48,upperPeak:48,b1Free:false,hour:15.5,speed:1,weather:'sun',master:.7,music:.55,voice:.8,ambient:.65,stats:false,
+const defaults={quality:2,scale:1,dynamic:false,sense:1,fov:90,invert:false,bob:true,density:95,b1Peak:48,upperPeak:48,b1Free:false,hour:15.5,speed:1,weather:'sun',master:.7,music:.55,voice:.8,ambient:.65,stats:false,
  stores:soundStores.map((s,i)=>({gain:i<2?.8:.55,tracks:[],shuffle:false}))}
 
 return {rearRoad,chapter,bade,streetZ,floorAt,random,recordShops,soundStores,defaults};
@@ -6216,7 +6216,7 @@ const {umbrellaStyle}=Modules['assets/Umbrella.js'];
 
 function startTrips(list,nav){
  for(const p of list)p.fabric=umbrellaStyle(p.id)
- const ids=[8,9,10,11,12,13,50,51,52,53,54,55,56,57]
+ const ids=[8,9,10,11,12,13,80,72,81,73,82,74,83,75]
  nav.walks.forEach((path,i)=>{
   const p=list[ids[i]],reverse=i<6?[false,true,true,true,false,false][i]:i%4===3||i%4===0
   if(!p)return
@@ -7375,6 +7375,41 @@ const {chapter,random,bade}=Modules['world/ch01.js'];
 
 const {T}=Modules['assets/Kit.js'];
 
+// The five vendors are independent of the 95 walkers. Choose destinations
+// within each district, keeping ordinary short trips across the rear road.
+function district(id){
+ if(id<60)return 'front'
+ if(id<72)return id%2?'east':'west'
+ return id<80?'shrine':'market'
+}
+function sideWalk(home){return home==='west'||home==='east'}
+function inDistrict(home,n){
+ if(home==='front')return n.z>=-7
+ if(sideWalk(home))return n.z<=-9&&n.z>=-75&&Math.sign(n.x)===(home==='east'?1:-1)
+ return home==='market'?n.z<=-89.3:n.z>=-82.5&&n.z<=-76.3
+}
+// Back out of a blocked shopfront or crossing approach via a clear stretch of
+// pavement. Planning again from the same nearest node can repeat the blockage.
+function stepAside(nav,p,others,player){
+ const near=others.filter(q=>q!==p&&nav.dist(p,q)<4.5)
+ if(Math.abs(player.y-p.y)<.7)near.push(player)
+ let best,score=-Infinity
+ for(const n of nav.nodes){
+  if(!n.frontPart||(n.kind!=='walk'&&n.kind!=='corner'))continue
+  const dx=n.x-p.x,dz=n.z-p.z,d=Math.hypot(dx,dz)
+  if(d<1||d>3.8||!nav.canWalk(p,n,.256))continue
+  let room=1.2
+  for(const q of near){
+   const x=q.x-p.x,z=q.z-p.z,t=Math.min(1,(dx*x+dz*z)/(d*d))
+   if(t<=0)continue
+   const gap=Math.hypot(x-t*dx,z-t*dz)
+   if(gap<(q===player ? .62 : .51)){room=0;break}
+   room=Math.min(room,gap)
+  }
+  if(room&&room+.15*d>score){best=n;score=room+.15*d}
+ }
+ return best
+}
 class NPCManager{
  constructor(w){
   this.w=w;this.crowd=new Crowd(w);let r=this.r=random(chapter.seed+1)
@@ -7383,13 +7418,16 @@ class NPCManager{
   let pos=[[-28,8.97],[-34,10.53],[-2.72,2.67],[2.47,-.62],[4.16,2.05],[-5.34,2.72],[-.76,-4.74],[8,1.61],[-8,4.8],[3,21.37],[-14,7.55],[16,-.2],[2.37,2.89],[-6.74,1.55]]
   const routes=w.nav.nodes.filter(n=>n.kind==='walk'&&n.links.length&&n.component.size>=12&&
     !w.nav.walks.some(a=>w.nav.dist(n,a.a)<1.1||w.nav.dist(n,a.b)<1.1))
-  for(let i=0;i<100;i++){
+  for(let i=0;i<95;i++){
+   const home=district(i)
    const available=n=>this.list.every(p=>w.nav.dist(p,n)>1.46)
-   const region=n=>i>=90?pavementZone(n.x,n.z)===5:i<50?n.z> -7&&Math.abs(n.x)<51:i<88?n.z< -9&&n.z> -78&&Math.sign(n.x)===(i%2?1:-1):n.z< -79
-   const candidates=pos[i]?[]:routes.filter(n=>region(n)&&available(n))
-   const spot=pos[i]||pick(candidates.length?candidates:routes.filter(available))
+   const region=n=>inDistrict(home,n)&&(home!=='front'||n.frontPart.size>=12&&Math.abs(n.x)<51)
+   const sites=pos[i]?[]:routes.filter(n=>region(n)&&available(n))
+   const choices=sites.filter(n=>i>=85?Math.abs(n.x)<11.2&&n.z>=-93:
+    i>=76&&i<80?Math.abs(n.x)<11:i>=60&&i<72?(i%4<2)===(Math.abs(n.x)<15):true)
+   const spot=pos[i]||pick(choices.length?choices:sites)
    const [x,z]=Array.isArray(spot)?spot:[spot.x,spot.z]
-   this.list.push({id:i,x,z,y:w.physics.ground(x,z),rot:r()*6.28,size:.882+r()*.168,width:.887+r()*.271,
+   this.list.push({id:i,home,x,z,y:w.physics.ground(x,z),rot:r()*6.28,size:.882+r()*.168,width:.887+r()*.271,
     shirt:pick([0x853938,0xe4dfc7,0x9baeb7,0x466357,0xc9a769,0x475772,0xcfb6ab,0xe0d6c7]),style:i,
     pants:pick([0x43434a,0x3c536b,0x354457,0x71654f,0x32302f]),skin:pick([0xc08967,0xe0b18a,0xd59d78]),
     hair:i%9===4?0x797468:pick([0x241f1a,0x38261e,0x191719]),bag:r()<.26,long:r()<.34,tote:r()<.24,glasses:r()<.33,
@@ -7397,8 +7435,12 @@ class NPCManager{
   }
   dress(this.list,'street')
   this.regulars=this.list.slice(-10)
-  this.regulars.forEach((p,i)=>{p.nextVisit=i*3.8+r()*2})
+  this.regulars.forEach((p,i)=>{p.nextVisit=i*2.45+r()*3})
   startTrips(this.list,w.nav);this.active=[]
+  // Interleave districts for the density slider, keeping the two clerks first.
+  const groups=[this.list.slice(2,60),this.list.slice(60,72),this.list.slice(72,80),this.list.slice(80,85),this.regulars]
+  groups.flatMap(group=>group.map((p,i)=>({p,rank:(i+.5)/group.length})))
+   .sort((a,b)=>a.rank-b.rank).forEach(({p},i)=>{p.slot=i+2})
   this.frustum=new T.Frustum()
   this.projection=new T.Matrix4()
   this.sphere=new T.Sphere(new T.Vector3(),1.35)
@@ -7418,39 +7460,67 @@ class NPCManager{
   }
   if(!p.path.length&&p.wait<=0){
    const zone=pavementZone(p.x,p.z),clock=this.w.traffic.road.clock
-   const component=nav.nearest(p)?.component
+   const start=nav.nearest(p),component=start?.component
+   if(!component){
+    p.path=nav.recover(p);p.wait=p.path.length?0:.55;p.state=p.path.length?'walk':'wait'
+    p.checkpoint=null;p.walk=0
+    return
+   }
+   const rear=p.home==='shrine'||p.home==='market'
+   const regular=p.nextVisit!==undefined
+   const side=sideWalk(p.home)
    const local=n=>n.component===component&&pavementZone(n.x,n.z)===zone
-   const sameSide=clock<(p.localUntil||0)||(p.nextVisit!==undefined&&!p.lastCounter)
-   let kind=r()
-   let list=nav.nodes.filter(n=>n.component===component&&n.links.length&&(!sameSide||local(n))&&nav.dist(p,n)>3&&nav.dist(p,n)<(kind>.84?36:19)&&
-    (kind<.23?n.kind==='gate'&&n.z< -1:kind<.48?n.kind==='browse':n.kind==='walk'))
-   if(!list.length)list=nav.nodes.filter(n=>n.kind==='walk'&&nav.dist(p,n)<13&&nav.dist(p,n)>3)
-   if(!sameSide&&p.id>=2&&r()<.26){
-    const trips=nav.walks.filter(a=>Math.min(nav.dist(a.a,p),nav.dist(a.b,p))<18)
+   const front=p.home==='front'
+   const reachable=n=>!front||n.frontPart===start.frontPart
+   const bounds=n=>rear?n.z<=-76.3:inDistrict(p.home,n)&&reachable(n)
+   const sameSide=side||regular||clock<(p.localUntil||0)
+   const nearby=(n,limit)=>nav.dist(p,n)>3&&nav.dist(p,n)<limit
+   const kind=r(),limit=kind>.84?36:19
+   const suitable=n=>reachable(n)&&inDistrict(p.home,n)&&(!regular||Math.abs(n.x)<12&&n.z>=-93)
+   const candidates=nav.nodes.filter(n=>n.component===component&&n.links.length&&
+    (!sameSide||local(n))&&suitable(n)&&nearby(n,limit))
+   let list=candidates.filter(n=>p.home==='front'&&kind<.48?
+    (kind<.23?n.kind==='gate'&&n.z< -1:n.kind==='browse'):n.kind==='walk')
+   if(!list.length)list=candidates.filter(n=>n.kind==='walk')
+   if(!list.length)list=nav.nodes.filter(n=>n.kind==='walk'&&local(n)&&bounds(n)&&nearby(n,16))
+   if(!sameSide&&p.id>=2&&r()<.24){
+    // Let one walker from each rear sidewalk visit the other side at a time.
+    // Include those waiting at the lights so a whole group doesn't leave together.
+    const away=q=>!inDistrict(q.home,q)||q.path.some(n=>n.pass&&!inDistrict(q.home,n))
+    const canVisit=rear&&inDistrict(p.home,p)&&!this.active.some(q=>q.home===p.home&&q!==p&&away(q))
+    const trips=nav.walks.filter(a=>bounds(nav.ends.get(a.a))&&bounds(nav.ends.get(a.b))&&Math.min(nav.dist(a.a,p),nav.dist(a.b,p))<16&&
+     (!rear||canVisit||inDistrict(p.home,a.a)&&inDistrict(p.home,a.b)))
     const trip=trips[Math.floor(r()*trips.length)]
     if(trip)list=[nav.ends.get(nav.dist(p,trip.a)<nav.dist(p,trip.b)?trip.b:trip.a)]
    }
    let target=list[Math.floor(r()*list.length)]
-   if(p.nextVisit!==undefined&&clock>=p.nextVisit){
-    const free=nav.counters.filter(n=>n!==p.lastCounter&&
-     (!sameSide||local(n))&&nav.dist(player,n)>.86&&
-     !this.active.some(q=>q!==p&&(q.path.at(-1)===n||nav.dist(q,n)<.73)))
-    if(free.length)target=free[Math.floor(r()*free.length)]
+   if(regular&&clock>=p.nextVisit){
+    // One reservation per cart, including shoppers still approaching.
+    const taken=new Set(this.active.filter(q=>q!==p).map(q=>q.state==='snack'?q.lastCounter:q.path.at(-1)).filter(n=>n?.kind==='counter'))
+    const free=nav.counters.filter(n=>n!==p.lastCounter&&!taken.has(n)&&local(n)&&nav.dist(player,n)>.86&&
+     !this.active.some(q=>q!==p&&nav.dist(q,n)<.73))
+    if(taken.size<5&&free.length)target=free[Math.floor(r()*free.length)]
    }
    let route=nav.plan(p,target)
    const busy=route.some(n=>n.pass&&(
     Math.abs(player.y)<.45&&nav.dist(n.pass.from,player)<.73||
-    this.active.filter(q=>q!==p&&!q.crossing&&q.path.some(v=>v.pass?.from===n.pass.from)).length>=2))
-   if(busy||!route.length||sameSide&&route.some(n=>n.pass)){
-    const near=nav.nodes.filter(n=>local(n)&&n.kind==='walk'&&nav.dist(p,n)>3&&nav.dist(p,n)<15)
-    if(!near.length)near.push(...nav.nodes.filter(n=>n.kind!=='counter'&&local(n)&&nav.dist(p,n)>1.1))
+    this.active.filter(q=>q!==p&&!q.crossing&&q.path.some(v=>v.pass?.from===n.pass.from)).length>=(front?1:2)))
+   if(busy||!route.length||route.some(n=>!bounds(n)||sameSide&&n.pass)){
+    const near=nav.nodes.filter(n=>local(n)&&bounds(n)&&n.kind==='walk'&&nearby(n,15))
+    if(!near.length)near.push(...nav.nodes.filter(n=>n.kind!=='counter'&&local(n)&&bounds(n)&&nav.dist(p,n)>1.1))
     target=near[Math.floor(r()*near.length)]
     route=nav.plan(p,target)
-    if(route.some(n=>n.pass))route=[]
+    if(route.some(n=>n.pass||!bounds(n)))route=[]
    }
-   p.path=route;p.target=target;p.state='walk';p.wait=route.length?1:.35
+   p.path=route;p.target=target;p.triedExit=false;p.state='walk';p.wait=route.length?1:.35
   }
   if(crossStep(this.w,p,dt,this.active))return
+  while(p.path.length>1){
+   const [via,next]=p.path
+   if(via.kind==='rejoin'||via.pass||next.pass||nav.dist(p,via)>1.18||nav.dist(p,next)>3.85||
+      !nav.canWalk(p,next,.256))break
+   p.path.shift()
+  }
   let n=p.path[0],dx=0,dz=0,oldX=p.x,oldZ=p.z
   p.gesture=0;p.lean=0
   if(n){
@@ -7465,20 +7535,33 @@ class NPCManager{
     }
    }
    if(p.state==='queue')p.state='walk'
+   if(p.path.length===1&&d<1.05&&n.kind==='walk'&&(
+    (Math.abs(player.y-p.y)<.7&&nav.dist(player,n)<.62)||
+    this.active.some(q=>q!==p&&nav.dist(q,n)<.54))){
+    p.path=[];p.wait=0;p.walk=0;p.checkpoint=null;return
+   }
    const delay=delayed(p,n,d,dt)
+   if(p.home==='front'&&delay>1.15&&!p.detour?.length&&!p.triedExit){
+    p.triedExit=true
+    const out=stepAside(nav,p,this.active,player)
+    if(out){
+     p.path=[out];p.target=out;p.localUntil=this.w.traffic.road.clock+5
+     p.checkpoint=null;p.wait=0;return
+    }
+   }
    if(delay>2.35&&!p.detour?.length){
     p.path=[];p.localUntil=this.w.traffic.road.clock+5;p.wait=0;p.walk=0;p.checkpoint=null;return
    }
-   if(d<(boarding?.115:.265)){
+   if(d<(boarding?.115:n.kind==='rejoin'?.04:.265)){
     p.path.shift()
     if(p.path[0]?.pass){crossStep(this.w,p,dt,this.active);return}
     if(!p.path.length){
      if(n.kind==='counter'){
-      p.state='snack';p.lastCounter=n;p.wait=5+6*r()
-      p.nextVisit=this.w.traffic.road.clock+p.wait+38+38*r()
+      p.state='snack';p.lastCounter=n;p.wait=7+6*r()
+      p.nextVisit=this.w.traffic.road.clock+p.wait+15+17*r()
      }else{
       p.state=n.kind==='browse'?'browse':'wait'
-      p.wait=['corner','curb'].includes(n.kind)?0:1+r()*5
+      p.wait=['corner','curb'].includes(n.kind)?0:sideWalk(p.home)? .35+r():1+r()*5
      }
     }
     return
@@ -7490,7 +7573,7 @@ class NPCManager{
    p.lean=.084;p.gesture=.32+.29*Math.sin(this.w.t*1.75+p.id)
   }else if(p.state==='browse'){p.rot=(bade(p.x,p.z)>12?0:Math.PI)+Math.atan(chapter.site.slope);p.lean=.12}
   else if(p.state==='chat')p.gesture=.65
-  const close=this.active.filter(q=>q!==p&&nav.dist(q,p)<1.48)
+  const close=this.active.filter(q=>q!==p&&Math.abs(p.x-q.x)<1.48&&nav.dist(q,p)<1.48)
   if(Math.abs(player.y-p.y)<.7&&nav.dist(player,p)<2)close.push(player)
   if(n){
    const zone=pavementZone(p.x,p.z)
@@ -7501,7 +7584,7 @@ class NPCManager{
    dx=dz=0
    for(const q of close){
     const d=nav.dist(q,p)
-    if(p.state==='wait'&&q.state==='wait'&&d<1.26){
+    if(!sideWalk(p.home)&&!sideWalk(q.home)&&p.state==='wait'&&q.state==='wait'&&d<1.26){
      p.state=q.state='chat';p.rot=Math.atan2(q.x-p.x,q.z-p.z);q.rot=p.rot+Math.PI;p.wait=q.wait=2+3*r()
     }
    }
@@ -7518,7 +7601,12 @@ class NPCManager{
  update(dt){
   let w=this.w,c=w.camera,o=w.options
   this.count=o.density
-  this.active=this.list.filter(p=>p.id<this.count||p.crossing)
+  if(this.count<this.active.length)for(const p of this.regulars){
+   if(p.slot>=this.count&&(p.state==='snack'||p.path.at(-1)?.kind==='counter')){
+    p.path=[];p.wait=0;p.state='wait';p.checkpoint=null
+   }
+  }
+  this.active=this.list.filter(p=>(p.slot??p.id)<this.count||p.crossing)
   this.count=this.active.length
   const exterior=streetVisible(c.position)
   c.updateMatrixWorld();this.frustum.setFromProjectionMatrix(this.projection.multiplyMatrices(c.projectionMatrix,c.matrixWorldInverse))
@@ -7556,6 +7644,7 @@ const {walks,pavementZone}=Modules['world/Walkways.js'];
 
 const {chapter,random,streetZ,rearRoad}=Modules['world/ch01.js'];
 
+const inFront=n=>n.z>=-7
 class NavigationManager{
  constructor(physics,vendors=[]){
   this.ph=physics;this.nodes=[];this.random=random(chapter.seed)
@@ -7593,6 +7682,8 @@ class NavigationManager{
    this.add(x,rearRoad.south+1.77,'walk')
    this.add(x,rearRoad.north-1.87,'walk')
   }
+  // Complete the walkable turn around the west wall without cutting the corner.
+  this.add(-11.6,.7,'corner')
   this.counters=[]
   if(vendors.length){
    for(let x=-11;x<=11;x+=2)this.add(x,-92.86,'walk')
@@ -7612,6 +7703,8 @@ class NavigationManager{
    return ends.get(p)
   }
   for(const path of this.walks){
+   // At the narrow east corner, queue on the curb side of the through path.
+   if(path.id==='EN'){path.a.x=11.26;path.a.z=1.17}
    const a=end(path.a),b=end(path.b),via=path.via&&end(path.via)
    const link=(from,to,mid)=>{
     const len=mid?this.dist(from,mid)+this.dist(mid,to):this.dist(from,to)
@@ -7635,6 +7728,14 @@ class NavigationManager{
     if(d<=2.96&&this.canWalk(a,b)){a.links.push([b,d]);b.links.push([a,d])}
    }
   }
+  // A connection via the rear street is unusable for front district walks.
+  for(const n of this.nodes)if(inFront(n)&&!n.frontPart){
+   const part=new Set([n])
+   for(const p of part){
+    p.frontPart=part
+    for(const [q] of p.links)if(inFront(q))part.add(q)
+   }
+  }
   for(const n of this.nodes)if(!n.component){
    const part=new Set([n])
    for(const p of part){
@@ -7648,13 +7749,13 @@ class NavigationManager{
   const n={x,z,kind,links:[]};this.nodes.push(n);return n
  }
  dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
- canWalk(a,b){
+ canWalk(a,b,radius=.267){
   if(pavementZone(a.x,a.z)!==pavementZone(b.x,b.z))return false
   let n=Math.ceil(this.dist(a,b)/.18)
   const zone=pavementZone(a.x,a.z)
   for(let i=1;i<n;i++){
    const x=a.x+(b.x-a.x)*i/n,z=a.z+(b.z-a.z)*i/n
-   if(pavementZone(x,z)!==zone||!this.ph.clear(x,z,.267))return false
+   if(pavementZone(x,z)!==zone||!this.ph.clear(x,z,radius))return false
   }
   return true
  }
@@ -7664,11 +7765,36 @@ class NavigationManager{
    for(const b of this.nodes){
     if(Math.abs(a.x-b.x)>radius||Math.abs(a.z-b.z)>radius)continue
     const d=this.dist(a,b)
-    if(d<distance&&this.canWalk(a,b)){distance=d;node=b}
+    if(d<distance&&this.canWalk(a,b,.256)){distance=d;node=b}
    }
    if(distance<=radius)break
   }
   return node
+ }
+ recover(p){
+  // Reconnect after yielding behind a corner, staying on this pavement.
+  const zone=pavementZone(p.x,p.z)
+  const nearby=this.nodes.filter(n=>n.links.length&&this.dist(p,n)<4&&pavementZone(n.x,n.z)===zone)
+  if(!nearby.length)return []
+  const queue=[{x:p.x,z:p.z,i:0,j:0}],seen=new Set([0])
+  for(const a of queue){
+   const goal=nearby.find(n=>this.canWalk(a,n,.256))
+   if(goal){
+    const path=[goal]
+    for(let b=a;b.prev;b=b.prev)path.unshift(b)
+    return path
+   }
+   for(const [di,dj] of [[0,-1],[0,1],[1,0],[-1,0]]){
+    const i=a.i+di,j=a.j+dj,id=i*64+j
+    if(Math.abs(i)>18||Math.abs(j)>18||seen.has(id))continue
+    const x=p.x+i*.1,z=p.z+j*.1
+    if(pavementZone(x,z)!==zone||!this.ph.clear(x,z,.256,p.y)||
+       !this.ph.clear((a.x+x)/2,(a.z+z)/2,.256,p.y))continue
+    seen.add(id)
+    queue.push({i,j,x,z,prev:a,kind:'rejoin'})
+   }
+  }
+  return []
  }
  plan(a,target){
   let start=this.nearest(a);if(!start||!target||start.component!==target.component)return []
@@ -7715,7 +7841,7 @@ class SaveManager{
   if(state.version!==1||state.scene!==chapter.id||!state.options)throw Error('不相容的存檔')
   let v=state.options
   for(let k in o)if(typeof o[k]==='boolean'&&typeof v[k]==='boolean')o[k]=v[k]
-  for(let [k,l,h] of [['quality',0,3],['scale',.5,1.5],['sense',.1,4],['fov',60,115],['density',0,100],['b1Peak',30,60],['upperPeak',30,60],['hour',0,24],['master',0,1],['music',0,1],['voice',0,1],['ambient',0,1]]){
+  for(let [k,l,h] of [['quality',0,3],['scale',.5,1.5],['sense',.1,4],['fov',60,115],['density',0,95],['b1Peak',30,60],['upperPeak',30,60],['hour',0,24],['master',0,1],['music',0,1],['voice',0,1],['ambient',0,1]]){
    if(Number.isFinite(v[k]))o[k]=clamp(v[k],l,h)
   }
   if(!state.street100&&[24,30].includes(v.density))o.density=defaults.density
@@ -7784,7 +7910,7 @@ class PerformanceManager{
   this.frames++;this.sum+=dt
   if(this.sum<.65)return
   let fps=this.frames/this.sum,r=w.renderer.info.render
-  this.info=Math.round(fps)+' FPS　'+(1000/fps).toFixed(1)+' ms　'+r.calls+' 次繪製　'+r.triangles.toLocaleString()+' 三角形　'+'地面 '+w.npc.count+' 人　'+w.npc.b1.summary+'　'+w.npc.upper.summary+'　'+w.canvas.width+' × '+w.canvas.height+'　'+w.time.text
+  this.info=Math.round(fps)+' FPS　'+(1000/fps).toFixed(1)+' ms　'+r.calls+' 次繪製　'+r.triangles.toLocaleString()+' 三角形　'+'地面 '+w.npc.count+' 人＋'+w.vendors.length+' 名攤主　'+w.npc.b1.summary+'　'+w.npc.upper.summary+'　'+w.canvas.width+' × '+w.canvas.height+'　'+w.time.text
   if(o.dynamic&&((fps<34&&this.factor>.58)||(fps>56&&this.factor<1))){
    this.factor=Math.min(1,Math.max(.56,this.factor+(fps<34?-.08:.04)));this.resize()
   }
@@ -8000,7 +8126,7 @@ class UI{
   add('world','hour','時間',[0,23.99,.01])
   add('world','speed','流速',{'-1':'跟隨電腦時鐘',0:'暫停',1:'正常',10:'10 倍',60:'60 倍',300:'300 倍',900:'900 倍'})
   add('world','weather','天氣',{sun:'晴天',grey:'陰天',rain:'雨天'})
-  add('world','density','地面行人數',[0,100,1])
+  add('world','density','地面行人數（另有 5 名攤主）',[0,95,1])
   add('crowdControl','upperPeak','二樓顧客尖峰',[30,60,1])
   add('crowdControl','b1Peak','地下樓顧客尖峰',[30,60,1])
   add('crowdControl','b1Free','自由探索',true)
@@ -8667,7 +8793,7 @@ class AudioManager{
   this.foot=step
   this.walkIn-=dt
   if(this.walkIn<0){
-   let q=(lower?w.npc.b1.active:top>.5?w.npc.upper.active:w.npc.list.slice(0,w.npc.count)).filter(p=>p.walk>.5&&w.nav.dist(p,w.player)<6)
+   let q=(lower?w.npc.b1.active:top>.5?w.npc.upper.active:w.npc.active).filter(p=>p.walk>.5&&w.nav.dist(p,w.player)<6)
    if(q.length){
     let person=q[Math.floor(Math.random()*q.length)]
     this.walker.basement=lower;this.walker.upstairs=top>.5;this.walker.pos.set(person.x,person.y+.14,person.z)
@@ -8682,7 +8808,7 @@ class AudioManager{
     this.speech.pos.fromArray(chapter.sources[i]);this.play(this.speech,this.voices[id]);this.adIn=13+Math.random()*9
    }
    if(this.chatIn<0&&!this.speech.node&&!this.people.node){
-    let q=w.npc.list.slice(0,w.npc.count).filter(a=>a.id>1).sort((a,b)=>w.nav.dist(a,w.player)-w.nav.dist(b,w.player))[0]
+    let q=w.npc.active.filter(a=>a.id>1).sort((a,b)=>w.nav.dist(a,w.player)-w.nav.dist(b,w.player))[0]
     if(q){
      const lines=['chat','disks','meet','book','radio'].map(n=>this.voices[n])
      if(this.tw?.length)lines.splice(1,0,...this.tw)
