@@ -5297,7 +5297,7 @@ return {pot,rack};
 })();
 
 Modules['world/Crossing.js']=(()=>{
-const {T,PI}=Modules['assets/Kit.js'];
+const {T,PI,canvas,texture}=Modules['assets/Kit.js'];
 
 const {streetVendors}=Modules['world/Vendors.js'];
 
@@ -5420,6 +5420,104 @@ function borders(k){
   for(let a=26;a<69;a+=4.86)tree(k,side*a,R.south+1.18)
  }
 }
+// Read each panel from the approaching traffic lane. Local +x points to the
+// viewer's right, so the compass directions reverse on the opposite girder.
+function bridgeSigns(k){
+ const A=k.A,mat='bridgeSigns'
+ if(!A.mats[mat]){
+  const c=canvas(1024,512),paper='#f6f5e9',ink='#181f25',red='#c33638'
+  function face(id,x,y,w,h,paint,round=false){
+   c.save();c.translate(x,y)
+   paint()
+   c.restore()
+   const g=A.geo[id]=round?new T.CircleGeometry(.5,48):new T.PlaneGeometry()
+   const uv=g.attributes.uv
+   for(let i=0;i<uv.count;i++)uv.setXY(i,(x+uv.getX(i)*w)/1024,1-(y+(1-uv.getY(i))*h)/512)
+  }
+  function text(str,x,y,size,width,color=paper){
+   c.fillStyle=color;c.textAlign='center';c.textBaseline='middle'
+   c.font='bold '+size+'px Arial, "Microsoft JhengHei", sans-serif'
+   c.fillText(str,x,y,width)
+  }
+  function triangle(x,y,d,w,h,color){
+   c.fillStyle=color;c.beginPath();c.moveTo(x,y)
+   c.lineTo(x-d*w,y-h);c.lineTo(x-d*w,y+h);c.closePath();c.fill()
+  }
+  for(const east of [true,false]){
+   face(east?'xinEast':'xinWest',east?6:444,6,424,378,()=>{
+    c.fillStyle='#13795e';c.fillRect(-3,-3,430,384)
+    c.strokeStyle=paper;c.lineWidth=5;c.strokeRect(5,5,414,368)
+    for(const row of [0,1]){
+     const north=east===(row===0),y=16+row*155
+     const name=north?'新生北路':'新生南路一段',mid=row?224:200
+     const spacing=north?92:58
+     for(let i=0;i<name.length;i++)text(name[i],mid+(i-(name.length-1)/2)*spacing,y+46,66,spacing-2)
+     text(north?'XinSheng N. Rd.':'XinSheng S. Rd. Sec. 1',mid,y+115,43,351)
+     triangle(row?14:410,y+69,row?-1:1,25,51,paper)
+    }
+    c.fillStyle=paper;c.fillRect(-3,324,430,57)
+    text(east?'S':'N',34,353,52,42,ink);text('9th   Ave.',212,353,52,214,ink)
+    text(east?'N':'S',390,353,52,42,ink)
+    triangle(62,352,-1,18,20,ink);triangle(362,352,1,18,20,ink)
+   })
+  }
+  for(const vehicle of [false,true]){
+   face(vehicle?'bridgeVehicle':'bridgeTurn',vehicle?146:6,390,116,116,()=>{
+    c.fillStyle=red;c.fillRect(-2,-2,120,120)
+    c.fillStyle=paper;c.beginPath();c.arc(58,58,43,0,2*PI);c.fill()
+    c.fillStyle=ink
+    if(vehicle){
+     c.fillRect(29,36,57,9);c.fillRect(53,42,10,23)
+     c.fillRect(34,71,48,11);c.fillRect(44,64,27,8)
+     for(const x of [43,73]){c.beginPath();c.arc(x,82,5,0,2*PI);c.fill()}
+    }else{
+     c.lineWidth=12;c.strokeStyle=ink;c.beginPath();c.moveTo(71,88)
+     c.lineTo(71,53);c.quadraticCurveTo(71,41,59,41);c.lineTo(41,41);c.stroke()
+     triangle(23,41,-1,23,17,ink)
+    }
+    c.strokeStyle=red;c.lineWidth=13;c.beginPath();c.moveTo(22,22);c.lineTo(94,94);c.stroke()
+   },true)
+  }
+  for(const peak of [false,true]){
+   const h=peak?104:55
+   face(peak?'bridgePeak':'bridgeHours',peak?560:284,396,254,h,()=>{
+    c.fillStyle=paper;c.fillRect(-2,-2,258,h+4)
+    c.lineWidth=4;c.strokeStyle=ink;c.strokeRect(2,2,250,h-4)
+    if(peak){text('07–09',127,30,50,210,ink);text('17–19',127,78,50,210,ink)}
+    else text('7 – 23',127,30,50,218,ink)
+   })
+  }
+  A.mats[mat]=new T.MeshStandardMaterial({map:texture(c),roughness:.68,metalness:.025})
+ }
+ for(const side of [-1,1]){
+  const east=side>0,x=side*(edge+.33)
+  k.at(x,0,streetZ(x,junction.centre+(east?1.6:2.2)),side*PI/2,()=>{
+   function board(id,u,y,w,h){
+    k.b(u,y,0,w+.024,h+.024,.062,0x69736e,'steel')
+    k.shape(id,u,y,.034,w,h,1,0xffffff,mat)
+   }
+   function post(u,bottom,top){
+    k.b(u,(bottom+top)/2,-.079,.065,top-bottom,.085,0x81857e,'steel')
+    for(const y of [bottom+.08,top-.08])k.b(u,y,-.19,.105,.074,.18,metal,'steel')
+   }
+   function round(id,u,y){
+    k.cy(u,y,0,1.055,.065,1.055,0x7f8179,'steel',PI/2)
+    k.shape(id,u,y,.035,1.05,1.05,1,0xffffff,mat)
+   }
+   for(const u of [-.58,.58])post(u,5.46,6.47)
+   board(east?'xinEast':'xinWest',0,5.69,1.86,1.66)
+   if(east){
+    for(const u of [5.13,5.47])post(u,5.93,6.84)
+    round('bridgeTurn',5.3,6.64)
+    post(6.92,5.48,7.74);round('bridgeVehicle',6.92,7.48)
+    board('bridgeHours',6.92,6.78,1.19,.258)
+   }else{
+    post(0,6.1,7.75);round('bridgeTurn',0,7.59)
+    board('bridgePeak',0,6.79,1.16,.475)
+   }
+  })
+ }
+}
 function crossing(w,k){
  let r=random(chapter.seed),b=k.b.bind(k)
  slab(k,-100,100,n,s,0,'road',road)
@@ -5493,12 +5591,7 @@ function crossing(w,k){
  walkLights(w,k)
  arm(k,-23.69,s+1.33,-1);arm(k,23.69,n-2.65,1)
  k.at(chapter.site.phone[0],0,chapter.site.phone[2],-.53,()=>phone(k))
- for(let side of [-1,1]){
-  let x=side*(edge+.24)
-  b(x,4.95,13.2,.17,1.075,2.72,0x21543f)
-  k.sign(x+side*.098,4.95,13.2,2.65,1.012,'新生北路|　↑　松江路','#1d5c46','#fffae8','bold','sign',side*PI/2)
-  k.rod(x,5.46,13.2,x,6.07,13.2,.086,metal)
- }
+ bridgeSigns(k)
  k.flush()
  for(let side of [-1,1])for(let j=0;j<10;j++){
   const x=side*(28+6/stretch*j)
