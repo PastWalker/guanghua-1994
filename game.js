@@ -6404,6 +6404,18 @@ function dress(list,group){
   if(p.skirt)p.pants=[0x343954,0x513732,0x405857,0x544453][Math.floor(look/3)]
  })
 }
+// These gestures follow the existing snack timer without changing pedestrian routes.
+function stallPose(p,t){
+ const vendor=p.role==='vendor',buyer=vendor?p.serving:p
+ if(buyer?.state==='snack'){
+  const u=(t-buyer.orderedAt)/buyer.orderTime
+  const action=vendor?(u<.38?'sort':u<.62?'give':u<.78?'cash':'sort'):
+   u<.31?'point':u<.53?'cash':u<.63?'take':null
+  return {action,food:!vendor&&u>=.63?buyer.food:null,atCart:true}
+ }
+ if(!vendor&&p.foodUntil>t)return {food:p.food}
+ return null
+}
 class Crowd{
  constructor(w,indoor=false){
   let mat=new T.MeshStandardMaterial({roughness:.87}),a=w.assets.geo
@@ -6455,10 +6467,11 @@ class Crowd{
    let m=this.parts[nearShape],i=m.count++
    m.setMatrixAt(i,this.joint(parent,x,y,z,rx,ry,rz,w,h,d));m.setColorAt(i,this.color.set(c))
   }
+  const stall=!lod&&(p.role==='vendor'||p.food)&&stallPose(p,t)
   const step=Math.sin(p.phase)*p.walk,y=.869+.018*p.walk*Math.abs(Math.cos(p.phase))
   let root=this.joint(new T.Matrix4(),p.x,p.y,p.z,0,p.rot,0,p.size*p.width,p.size,p.size*p.width)
   part(root,'ao',0,.012,0,.91,.71,1,0xffffff,-PI/2)
-  let body=this.joint(root,0,y,0,.038+p.lean+.01*Math.sin(t*2.4+p.id),.095*step,.018*Math.cos(t+p.id))
+  let body=this.joint(root,0,y,0,.038+p.lean+(stall?.atCart ? .05 : 0)+.01*Math.sin(t*2.4+p.id),.095*step,.018*Math.cos(t+p.id))
   let {shirt,pants,skin,hair}=p
   const female=p.gender==='female'
   if(female){
@@ -6514,7 +6527,7 @@ class Crowd{
    part(body,'box',.104,.373,.139,.087,.012,.005,0xaa3921)
    part(body,'box',.104,.357,.139,.058,.006,.006,0x263937)
   }
-  const head=this.joint(body,0,.695,.012,(p.look||0)-.02+.052*Math.cos(t*1.8+p.id),.22*Math.sin(.98*t+p.id))
+  const head=this.joint(body,0,.695,.012,(p.look||0)+(stall?.atCart ? .18 : 0)-.02+.052*Math.cos(t*1.8+p.id),stall?.atCart?0:.22*Math.sin(.98*t+p.id))
   part(head,tiny?'low':'head',0,0,0,.176,.234,.204,skin)
   part(head,'ball',0,.07,-.016,.198,.138,.218,hair,-.18)
   if(female){
@@ -6571,10 +6584,24 @@ class Crowd{
    }
    let gesture=p.holding?.76:s>0?p.gesture:p.apron?.49+.21*Math.cos(t*1.82+p.id):p.display?.145:0
    const carrying=s===1&&p.umbrella
-   let arm=this.joint(body,s*.201,.443,0,carrying?-.165:stride*.337-.071-gesture*.61+.045*Math.cos(t*2+p.id),0,p.holding?-s*.196:s*.116)
+   let shoulder=carrying?-.165:stride*.337-.071-gesture*.61+.045*Math.cos(t*2+p.id)
+   let elbow=carrying?-1.37:p.holding?-1.25:-.155-gesture*(.84+.32*Math.sin(4*t))
+   let spread=p.holding?-s*.196:s*.116
+   if(stall&&!carrying){
+    const wave=Math.sin(t*1.65+p.id)
+    if(s<0&&stall.food){
+     const sip=.28+.24*wave
+     shoulder=-.44-.32*sip;elbow=-1.02-1.28*sip;spread=-s*(.13+.17*sip)
+    }else if(stall.action==='sort'){
+     shoulder=-.95+s*.17*wave;elbow=-.49+.12*wave;spread=-s*.164
+    }else if(s>0&&stall.action){
+     shoulder=-1.17-.115*wave;elbow=-.56;spread=-.13
+    }
+   }
+   let arm=this.joint(body,s*.201,.443,0,shoulder,0,spread)
    part(arm,p.display?'sleeve':tiny?'low':'limb',0,-.092,0,.145,.24,.16,shirt)
    part(arm,'ball',0,-.231,0,.098,.163,.1,skin)
-   let lower=this.joint(arm,0,-.274,0,carrying?-1.37:p.holding?-1.25:-.155-gesture*(.84+.32*Math.sin(4*t)))
+   let lower=this.joint(arm,0,-.274,0,elbow)
    part(lower,tiny?'low':'limb',0,-.112,0,.086,.258,.09,skin)
    part(lower,'ball',0,-.281,.01,.077,.137,.092,skin)
    if(!lod){
@@ -6600,7 +6627,26 @@ class Crowd{
      part(obj,'box',0,.012,.012,.103,.07,.003,cart?0xe89f44:0xb98361)
     }
    }
-   if(p.tote&&s===-1){
+   if(stall&&!carrying&&(s<0?stall.food:stall.action==='give'||stall.action==='cash')){
+    const hand=this.joint(lower,0,-.28,.01,-shoulder-elbow)
+    const box=(x,y,z,w,h,d,c)=>part(hand,'box',x,y,z,w,h,d,c)
+    if(s>0){
+     const packet=stall.action==='give'
+     box(-.028,.016,.065,packet?.15:.107,packet?.105:.005,.13,packet?0xd6b181:0x988d66)
+     if(packet)box(-.028,.016,.065,.026,.107,.133,0xf1e4bf)
+    }else if(stall.food==='sausage'){
+     box(0,.055,0,.009,.21,.009,0xe8dcb7)
+     part(hand,'limb',0,.156,0,.044,.147,.044,0x99311c)
+    }else if(stall.food==='packet'){
+     box(0,.024,.028,.118,.13,.069,0xb2955a)
+     box(0,.072,.028,.124,.02,.072,0xa03a28)
+    }else{
+     const wide=stall.food==='oden'
+     part(hand,'limb',0,.016,.015,wide?.16:.09,wide?.087:.144,wide?.16:.09,stall.food==='juice'?0xe1a23e:0xe8dcb7)
+     box(0,.115,.016,.008,.147,.008,wide?0xbf9267:0xb73629)
+    }
+   }
+   if(p.tote&&s===-1&&!stall?.food){
     part(lower,'box',-.034,-.477,.02,.142,.246,.295,0xb39661)
     part(lower,'box',-.034,-.354,.02,.018,.092,.105,0x9a815c)
    }
@@ -7651,6 +7697,9 @@ class NPCManager{
     if(!p.path.length){
      if(n.kind==='counter'){
       p.state='snack';p.lastCounter=n;p.wait=7+6*r()
+      p.orderedAt=this.w.t;p.orderTime=p.wait
+      p.food=['sausage','juice','packet','tea','oden'][n.vendor.id-100]
+      p.foodUntil=this.w.t+p.wait+7;n.vendor.serving=p
       p.nextVisit=this.w.traffic.road.clock+p.wait+15+17*r()
      }else{
       p.state=n.kind==='browse'?'browse':'wait'
@@ -7718,6 +7767,7 @@ class NPCManager{
    this.sphere.radius=1.35
    if(!this.frustum.intersectsSphere(this.sphere))continue
    const work=Math.sin(w.t*(1.1+p.phase*.161)+p.id)
+   if(p.serving&&(p.serving.state!=='snack'||p.serving.lastCounter?.vendor!==p||!this.active.includes(p.serving)))p.serving=null
    p.gesture=.74+.24*work
    p.lean=.054+.045*work
    p.look=.1+.125*work
